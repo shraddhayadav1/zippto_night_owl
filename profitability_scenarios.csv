@@ -1,0 +1,5 @@
+scenario,night_stores,est_night_orders_8wk,variable_cm_inr,fixed_store_cost_inr,net_cm_8wk_inr,net_cm_per_order_inr,key_assumption
+1. Current Baseline (50/50 free delivery test),16,29343,1429286.57,2060800.0,-631513.43,-21.52,Actual observed 8-week post-launch data
+"2. End Free Delivery (all 16 stores, ₹25 fee)",16,27305,1692534.47,2060800.0,-368265.53,-13.49,All 42k users revert to observed control rate (0.6501/user)
+3. End Free Delivery + BEN & MUM Only (8 stores),8,17773,1099750.33,1030400.0,69350.33,3.9,Control rate in BEN/MUM; pause night ops in HYD/GUR
+4. End Free Delivery + Consolidate HYD/GUR to 2 stores each,12,25401,1574108.55,1545600.0,28508.55,1.12,Control rate; 80% HYD/GUR demand retained in consolidated hubs
