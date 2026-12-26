@@ -28,9 +28,11 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+
 ROOT = Path(__file__).resolve().parent
-DASH_DIR = ROOT / "data" / "dashboard"
-TABLES_DIR = ROOT / "outputs" / "tables"
+DASH_DIR = ROOT
+TABLES_DIR = ROOT
+
 
 BAND_ORDER = [
     "Night (00-04)",
