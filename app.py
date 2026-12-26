@@ -29,9 +29,103 @@ st.set_page_config(
 )
 
 
+# ---------------------------------------------------------------------------
+# Visual system: readable typography, spacing, and accessible contrast
+# ---------------------------------------------------------------------------
+st.markdown("""
+<style>
+    :root {
+        --ink: #F4F7FB;
+        --muted: #B8C4D4;
+        --panel: #182332;
+        --accent: #42B4A6;
+    }
+    .block-container {
+        max-width: 1600px;
+        padding-top: 1.7rem;
+        padding-bottom: 3rem;
+    }
+    h1 { font-size: clamp(1.9rem, 3vw, 2.65rem) !important; line-height: 1.18 !important; }
+    h2 { font-size: 1.65rem !important; margin-top: 1.2rem !important; }
+    h3 { font-size: 1.25rem !important; }
+    p, li, label, .stMarkdown { line-height: 1.55; }
+    [data-testid="stMetric"] {
+        background: rgba(35, 49, 66, 0.72);
+        border: 1px solid rgba(160, 180, 200, 0.18);
+        border-radius: 14px;
+        padding: 15px 16px;
+        min-height: 116px;
+    }
+    [data-testid="stMetricLabel"] { font-size: 0.92rem !important; color: #C7D2E0 !important; }
+    [data-testid="stMetricValue"] { font-size: clamp(1.45rem, 2vw, 2rem) !important; }
+    [data-testid="stSidebar"] { min-width: 315px; }
+    [data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
+    div[data-testid="stTabs"] button { font-size: 0.96rem; font-weight: 600; }
+    div[data-testid="stDataFrame"] { border: 1px solid rgba(160,180,200,.18); border-radius: 10px; }
+    .stButton button, .stDownloadButton button {
+        border-radius: 10px;
+        font-weight: 600;
+    }
+    .section-note {
+        color: #B8C4D4;
+        font-size: 0.92rem;
+    }
+    @media (max-width: 900px) {
+        .block-container { padding-left: 1rem; padding-right: 1rem; }
+        [data-testid="stSidebar"] { min-width: 0; }
+    }
+</style>
+""", unsafe_allow_html=True)
+
+
 ROOT = Path(__file__).resolve().parent
-DASH_DIR = ROOT
-TABLES_DIR = ROOT
+
+
+def find_data_file(filename: str) -> Path:
+    """
+    Locate a project CSV without assuming one fixed folder layout.
+
+    Search order:
+      1. Project root
+      2. data/dashboard
+      3. outputs/tables
+      4. Any other subfolder under the project root
+
+    The search is limited to this project directory; it does not scan the
+    whole computer or OneDrive.
+    """
+    preferred_locations = [
+        ROOT / filename,
+        ROOT / "data" / "dashboard" / filename,
+        ROOT / "outputs" / "tables" / filename,
+    ]
+
+    for candidate in preferred_locations:
+        if candidate.is_file():
+            return candidate
+
+    ignored_parts = {".git", ".venv", "venv", "__pycache__"}
+    matches = [
+        candidate
+        for candidate in ROOT.rglob(filename)
+        if candidate.is_file()
+        and not any(part in ignored_parts for part in candidate.parts)
+    ]
+
+    if matches:
+        # Prefer the shortest path if a duplicate filename exists.
+        return sorted(matches, key=lambda p: len(p.parts))[0]
+
+    searched = [
+        str(ROOT / filename),
+        str(ROOT / "data" / "dashboard" / filename),
+        str(ROOT / "outputs" / "tables" / filename),
+        f"other subfolders inside {ROOT}",
+    ]
+    raise FileNotFoundError(
+        f"Required file '{filename}' was not found. "
+        f"Checked: " + "; ".join(searched)
+    )
 
 
 BAND_ORDER = [
@@ -49,23 +143,81 @@ C_AMBER = "#E09F3E"
 C_SLATE = "#334155"
 
 
-@st.cache_data
+# Consistent Plotly styling across all charts.
+px.defaults.template = "plotly_dark"
+px.defaults.width = None
+
+def polish_chart(fig, height=410):
+    fig.update_layout(
+        template="plotly_dark",
+        height=height,
+        autosize=True,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="Arial, sans-serif", size=13, color="#E8EEF6"),
+        title=dict(font=dict(size=18, color="#F4F7FB"), x=0.02, xanchor="left"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=45, r=35, t=75, b=55),
+        hoverlabel=dict(bgcolor="#172333", font_size=13, font_color="#FFFFFF"),
+    )
+    fig.update_xaxes(showgrid=True, gridcolor="rgba(180,195,215,0.12)", zerolinecolor="rgba(180,195,215,0.25)")
+    fig.update_yaxes(showgrid=True, gridcolor="rgba(180,195,215,0.12)", zerolinecolor="rgba(180,195,215,0.25)")
+    return fig
+
+
+@st.cache_data(show_spinner="Loading dashboard data...")
 def load_data():
-    orders = pd.read_csv(DASH_DIR / "orders_agg.csv")
-    cust = pd.read_csv(DASH_DIR / "customer_orders_since_launch.csv")
-    store_weeks = pd.read_csv(DASH_DIR / "store_weeks_night.csv")
-    assigned = pd.read_csv(DASH_DIR / "assigned_users.csv")
+    required_files = {
+        "orders": "orders_agg.csv",
+        "customers": "customer_orders_since_launch.csv",
+        "store_weeks": "store_weeks_night.csv",
+        "assigned": "assigned_users.csv",
+        "q12_answers": "answer_table_12_questions.csv",
+        "m4_readout": "m4_experiment_full_readout.csv",
+        "m4_weekly": "m4_experiment_weekly_novelty.csv",
+        "bonus1": "bonus1_night_users_day_orders.csv",
+        "bonus2": "bonus2_night_demand_forecast_4wk.csv",
+        "scenarios": "profitability_scenarios.csv",
+    }
 
-    q12_answers = pd.read_csv(TABLES_DIR / "answer_table_12_questions.csv")
-    m4_readout = pd.read_csv(TABLES_DIR / "m4_experiment_full_readout.csv")
-    m4_weekly = pd.read_csv(TABLES_DIR / "m4_experiment_weekly_novelty.csv")
-    bonus1 = pd.read_csv(TABLES_DIR / "bonus1_night_users_day_orders.csv")
-    bonus2 = pd.read_csv(TABLES_DIR / "bonus2_night_demand_forecast_4wk.csv")
-    scenarios = pd.read_csv(TABLES_DIR / "profitability_scenarios.csv")
-    return orders, cust, store_weeks, assigned, q12_answers, m4_readout, m4_weekly, bonus1, bonus2, scenarios
+    # Resolve all paths first so a missing file produces one clear error.
+    paths = {
+        key: find_data_file(filename)
+        for key, filename in required_files.items()
+    }
+
+    data = {
+        key: pd.read_csv(path)
+        for key, path in paths.items()
+    }
+
+    return (
+        data["orders"],
+        data["customers"],
+        data["store_weeks"],
+        data["assigned"],
+        data["q12_answers"],
+        data["m4_readout"],
+        data["m4_weekly"],
+        data["bonus1"],
+        data["bonus2"],
+        data["scenarios"],
+    )
 
 
-orders_all, cust_launch, store_weeks, assigned_df, q12_df, m4_df, m4_wk, b1_df, b2_df, scen_df = load_data()
+try:
+    (
+        orders_all, cust_launch, store_weeks, assigned_df,
+        q12_df, m4_df, m4_wk, b1_df, b2_df, scen_df
+    ) = load_data()
+except FileNotFoundError as exc:
+    st.error("A required dashboard data file is missing.")
+    st.code(str(exc))
+    st.info(
+        "Keep the CSV files inside this project folder. They can be in the "
+        "project root, data/dashboard, outputs/tables, or another subfolder."
+    )
+    st.stop()
 
 # Sidebar Filters (all 4 required filters + post-launch toggle)
 st.sidebar.title("🦉 Filters")
@@ -154,21 +306,34 @@ cm_per_order = (tot_cm_net / tot_orders) if tot_orders > 0 else 0.0
 # ---------------------------------------------------------------------------
 # Header & Global KPI Bar
 # ---------------------------------------------------------------------------
-st.title("🦉 Zippto Night Owl: Are Late-Night Orders Making or Losing Money?")
-st.markdown(
-    "**Verdict:** Right now, night orders **lose `-₹21.52/order` (`-₹6.32L` over 8 weeks)**. "
-    "Free delivery's lift collapsed from **+36.6% (Wk 9) → 0.0% (Wk 16)** — ending the subsidy and "
-    "right-sizing **Hyderabad & Gurugram** flips Night Owl profitable."
+st.title("🦉 Zippto Night Owl Analytics")
+st.subheader("Are late-night orders making or losing money?")
+st.info(
+    "**Headline finding (night-specific, Weeks 9–16):** Night orders lose "
+    "**₹21.52 per order (₹6.32L over 8 weeks)** in the baseline analysis. "
+    "The free-delivery lift also fades from **+36.6% in Week 9 to approximately 0% in Week 16**. "
+    "Use the filters below to explore how the selected data changes."
+)
+st.caption(
+    "Scope note: the KPI cards below reflect your current selections across all selected hour bands. "
+    "The headline finding above is the fixed night-specific baseline result."
 )
 
-k1, k2, k3, k4, k5, k6 = st.columns(6)
-k1.metric("Delivered Orders", f"{tot_orders:,}")
-k2.metric("Net GMV", f"₹{tot_net_gmv/1e6:.2f}M", f"Gross ₹{tot_gmv/1e6:.2f}M")
-k3.metric("Avg Order Value", f"₹{aov:,.0f}")
-k4.metric("Margin / Order", f"₹{cm_per_order:+.2f}", f"Total ₹{tot_cm_net/1e5:+.2f}L",
-          delta_color="normal" if cm_per_order >= 0 else "inverse")
-k5.metric("Repeat Rate (2+)", f"{repeat_rate:.1f}%", f"{len(cust_order_counts):,} users" if scope.startswith("Since") else "Post-launch base")
-k6.metric("On-Time %", f"{on_time_pct:.1f}%", f"Refund {refund_pct:.2f}%")
+k1, k2, k3 = st.columns(3)
+k4, k5, k6 = st.columns(3)
+
+k1.metric("Delivered orders", f"{tot_orders:,}", help="Total delivered orders in the current selection.")
+k2.metric("Net GMV", f"₹{tot_net_gmv/1e6:.2f}M", f"Gross ₹{tot_gmv/1e6:.2f}M",
+          help="Net and gross gross merchandise value for the selected data.")
+k3.metric("Average order value", f"₹{aov:,.0f}", help="Gross GMV divided by delivered orders.")
+k4.metric("Margin per order", f"₹{cm_per_order:+.2f}", f"Total ₹{tot_cm_net/1e5:+.2f}L",
+          delta_color="normal" if cm_per_order >= 0 else "inverse",
+          help="Contribution margin after allocated fixed night-store costs.")
+k5.metric("Repeat rate (2+)", f"{repeat_rate:.1f}%",
+          f"{len(cust_order_counts):,} customers" if scope.startswith("Since") else "Post-launch base",
+          help="Share of customers with at least two orders in the filtered customer table.")
+k6.metric("On-time delivery", f"{on_time_pct:.1f}%", f"Refund {refund_pct:.2f}%",
+          help="On-time delivered orders and refunded GMV as a share of gross GMV.")
 
 if len(sel_groups) == 1 and include_night:
     st.caption(
@@ -205,8 +370,19 @@ with tab1:
         title="Weekly Delivered Orders (Filtered)",
         labels={"week_start_ist": "Week Start (IST)", "orders": "Orders", "period": "Period"},
     )
-    fig_wk.update_layout(height=360, legend_title_text="")
+    polish_chart(fig_wk, 420)
+    fig_wk.update_layout(legend_title_text="Period")
     c_left.plotly_chart(fig_wk, use_container_width=True)
+    with c_left:
+        if st.checkbox("Show weekly data", key="show_weekly_data"):
+            st.dataframe(wk_df, hide_index=True, use_container_width=True)
+            st.download_button(
+                "Download weekly summary",
+                wk_df.to_csv(index=False).encode("utf-8"),
+                "weekly_orders_summary.csv",
+                "text/csv",
+                key="download_weekly_summary",
+            )
 
     # City breakdown
     city_df = (
@@ -231,21 +407,50 @@ with tab1:
     city_df["on_time_pct"] = city_df["on_time_orders"] / city_df["orders"] * 100
     city_df = city_df.sort_values("cm_per_order", ascending=True)
 
+    city_metric_label = st.selectbox(
+        "City comparison metric",
+        ["Contribution margin / order", "Delivered orders", "Average order value", "On-time delivery"],
+        key="city_metric_choice",
+        help="Change the measure shown in the city comparison chart.",
+    )
+    city_metric_map = {
+        "Contribution margin / order": ("cm_per_order", "CM / Order (₹)"),
+        "Delivered orders": ("orders", "Delivered orders"),
+        "Average order value": ("gross_gmv", "Gross GMV (₹)"),
+        "On-time delivery": ("on_time_pct", "On-time delivery (%)"),
+    }
+    city_col, city_axis = city_metric_map[city_metric_label]
+    if city_metric_label == "Average order value":
+        city_df["chart_value"] = city_df["gross_gmv"] / city_df["orders"]
+        city_axis = "Average order value (₹)"
+    else:
+        city_df["chart_value"] = city_df[city_col]
+
     fig_city = px.bar(
-        city_df,
-        x="cm_per_order",
+        city_df.sort_values("chart_value", ascending=True),
+        x="chart_value",
         y="city",
         orientation="h",
-        color="cm_per_order",
-        color_continuous_scale=["#8E2A1A", "#C84B31", "#F2D0A4", "#2A9D8F"],
-        color_continuous_midpoint=0,
-        title="Contribution Margin per Order by City (₹)",
-        labels={"cm_per_order": "CM / Order (₹)", "city": ""},
-        text=city_df["cm_per_order"].map(lambda v: f"₹{v:+.2f}"),
+        color="chart_value",
+        color_continuous_scale=["#C84B31", "#E09F3E", "#2A9D8F"],
+        color_continuous_midpoint=0 if city_metric_label == "Contribution margin / order" else None,
+        title=f"{city_metric_label} by city",
+        labels={"chart_value": city_axis, "city": "City"},
+        hover_data={"orders": ":,", "cm_per_order": ":.2f", "on_time_pct": ":.1f", "chart_value": ":.2f"},
     )
-    fig_city.update_layout(height=360, coloraxis_showscale=False)
-    fig_city.update_traces(textposition="outside")
+    polish_chart(fig_city, 420)
+    fig_city.update_layout(coloraxis_showscale=False)
     c_right.plotly_chart(fig_city, use_container_width=True)
+    with c_right:
+        if st.checkbox("Show city data", key="show_city_data"):
+            st.dataframe(
+                city_df[["city", "orders", "gross_gmv", "net_gmv", "cm_per_order", "on_time_pct"]]
+                .rename(columns={"city": "City", "orders": "Orders", "gross_gmv": "Gross GMV",
+                                 "net_gmv": "Net GMV", "cm_per_order": "CM / Order (₹)",
+                                 "on_time_pct": "On-time (%)"}),
+                hide_index=True,
+                use_container_width=True,
+            )
 
     # Interactive Drill-Down: City -> Store -> Hour Band
     st.subheader("🔍 Interactive Drill-Down: City → Store → Hour Band")
@@ -286,7 +491,8 @@ with tab1:
         title=f"Store-Level CM / Order in {drill_city}",
         labels={"cm_per_order": "CM / Order (₹)", "store_id": "Store ID"},
     )
-    fig_store.update_layout(height=340, coloraxis_showscale=False)
+    polish_chart(fig_store, 400)
+    fig_store.update_layout(coloraxis_showscale=False)
     d_left.plotly_chart(fig_store, use_container_width=True)
 
     sel_store = d_right.selectbox("Drill deeper into a store's hour bands", sorted(store_df["store_id"].tolist()))
@@ -335,6 +541,7 @@ with tab2:
     hb["_o"] = hb["hour_band"].map({b: i for i, b in enumerate(BAND_ORDER)})
     hb = hb.sort_values("_o").drop(columns=["_o"])
 
+    st.caption("Per-order economics for each hour band. Scroll horizontally if needed.")
     st.dataframe(
         hb[["hour_band", "orders", "avg_gmv", "avg_net_rev", "avg_rider", "avg_pkg", "avg_store", "cm_per_order"]].round(2).rename(
             columns={
@@ -370,7 +577,7 @@ with tab2:
         title="Net Contribution Margin per Order (₹): City × Hour Band",
         aspect="auto",
     )
-    fig_hm.update_layout(height=360)
+    polish_chart(fig_hm, 430)
     st.plotly_chart(fig_hm, use_container_width=True)
 
 # === TAB 3: A/B EXPERIMENT (M4) ===
@@ -419,7 +626,7 @@ with tab3:
         title="Weekly Night Orders per Assigned User",
         labels={"week_start_ist": "Week Start", "orders_per_user": "Orders / User / Wk"},
     )
-    fig_nov1.update_layout(height=340)
+    polish_chart(fig_nov1, 400)
     cl.plotly_chart(fig_nov1, use_container_width=True)
 
     fig_nov2 = px.bar(
@@ -432,7 +639,8 @@ with tab3:
         color_discrete_sequence=[C_TEAL],
     )
     fig_nov2.update_traces(textposition="outside")
-    fig_nov2.update_layout(height=340, yaxis_range=[-5, 44])
+    polish_chart(fig_nov2, 400)
+    fig_nov2.update_layout(yaxis_range=[-5, 44])
     cr.plotly_chart(fig_nov2, use_container_width=True)
 
 # === TAB 4: FORECAST & SCENARIOS ===
@@ -450,7 +658,8 @@ with tab4:
         title="8-Week Night Contribution Margin by Strategic Option",
         labels={"net_cm_8wk_inr": "8-Week Net CM (₹)", "scenario": ""},
     )
-    fig_sc.update_layout(height=310, coloraxis_showscale=False, yaxis={"categoryorder": "array", "categoryarray": scen_df["scenario"].tolist()[::-1]})
+    polish_chart(fig_sc, 420)
+    fig_sc.update_layout(coloraxis_showscale=False, yaxis={"categoryorder": "array", "categoryarray": scen_df["scenario"].tolist()[::-1]})
     fig_sc.update_traces(textposition="outside")
     st.plotly_chart(fig_sc, use_container_width=True)
 
@@ -471,7 +680,8 @@ with tab4:
             line=dict(color=C_RED, width=3, dash="dash"), name="OLS Forecast"
         ))
         fig_fc.add_hline(y=3413, line_dash="dot", line_color=C_GREEN, annotation_text="Control steady-state (~3,413/wk)")
-        fig_fc.update_layout(height=320, yaxis_title="Weekly Night Orders", yaxis_range=[2800, 3900])
+        polish_chart(fig_fc, 400)
+        fig_fc.update_layout(yaxis_title="Weekly night orders", yaxis_range=[2800, 3900])
         st.plotly_chart(fig_fc, use_container_width=True)
 
     with b1_col:
@@ -483,10 +693,16 @@ with tab4:
 with tab5:
     st.subheader("Official 12 Business Questions (SQL + Python Verified)")
     st.dataframe(q12_df, hide_index=True, use_container_width=True)
+    st.download_button(
+        "⬇️ Download 12-question answer table",
+        q12_df.to_csv(index=False).encode("utf-8"),
+        "zippto_12_business_questions.csv",
+        "text/csv",
+    )
 
     st.divider()
     st.subheader("💬 Ask the Data (Zero-API-Key Instant Lookup)")
-    st.caption("Try asking about profitability, worst city, free delivery, novelty effect, refund rate, UTC timestamps, duplicates, repeat rate, or forecast.")
+    st.caption("Ask about profitability, city performance, free delivery, novelty decay, refunds, data quality, repeat rate or the forecast. This is a keyword-based lookup over the project findings, not a generative AI model.")
     prompt = st.text_input("Ask a question about Zippto Night Owl:", placeholder="e.g., Are night orders losing money? Which city is worst?")
     if prompt:
         ql = prompt.lower()
